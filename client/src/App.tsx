@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { AlertCircle, Camera, FileImage, Link2, Loader2, ShieldCheck, Sparkles } from "lucide-react";
 import { WorkflowProgress } from "./components/WorkflowProgress";
-import { analyzeImage, AnalyzeResponse } from "./services/api";
+import { analyzeImage, AnalyzeError, AnalyzeResponse } from "./services/api";
 import { mockUploadImage } from "./services/mockUploadImage";
 
 type InputMode = "url" | "upload";
@@ -66,7 +66,12 @@ function App() {
       setDebugData(data);
       setAnswer(data.answer || "AI 已完成检查，但没有返回 answer 字段。");
     } catch (caughtError) {
-      setError(caughtError instanceof Error ? caughtError.message : "安全检查失败，请稍后再试。");
+      if (caughtError instanceof AnalyzeError) {
+        setError(caughtError.message);
+        setDebugData(caughtError.data);
+      } else {
+        setError(caughtError instanceof Error ? caughtError.message : "安全检查失败，请稍后再试。");
+      }
       setDone(false);
     } finally {
       setIsLoading(false);
@@ -183,6 +188,9 @@ function App() {
                 <pre>
                   {JSON.stringify(
                     {
+                      status: debugData.status ?? null,
+                      message: debugData.message ?? null,
+                      detail: debugData.detail ?? null,
                       analysis_json: debugData.analysis_json ?? null,
                       feedback_record: debugData.feedback_record ?? null,
                       feedback_id: debugData.feedback_id ?? null,
