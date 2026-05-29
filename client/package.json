@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview --host 0.0.0.0"
+    "dev": "set \"PATH=C:\\Program Files\\nodejs;%PATH%\" && vite --host 0.0.0.0",
+    "build": "set \"PATH=C:\\Program Files\\nodejs;%PATH%\" && tsc -b && vite build",
+    "preview": "set \"PATH=C:\\Program Files\\nodejs;%PATH%\" && vite preview --host 0.0.0.0"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.3.4",

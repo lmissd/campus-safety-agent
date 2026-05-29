@@ -46,7 +46,7 @@ copy .env.example .env
 把 `server/.env` 改成：
 
 ```env
-COZE_API_URL=https://9jnts5ykd.coze.site/run
+COZE_API_URL=https://79jnts5ykd.coze.site/run
 COZE_API_TOKEN=你的 Coze API Token
 PORT=3001
 ```
@@ -71,6 +71,27 @@ http://localhost:3001
 http://localhost:3001/api/health
 ```
 
+## 启动本地上传所需的公网临时通道
+
+Coze 工作流运行在云端，不能直接读取你电脑里的本地图片。因此本地上传模式会先把图片传到后端，再通过 Cloudflare 临时通道生成一个公网图片 URL 给 Coze 读取。
+
+后端启动后，再新开一个终端运行：
+
+```bash
+cd server
+npm run tunnel
+```
+
+看到 `Cloudflare 临时公网地址已启动` 后，不要关闭这个窗口。健康检查里如果出现：
+
+```json
+{
+  "localUploadReady": true
+}
+```
+
+说明本地上传模式已经可以真正使用。
+
 ## 启动前端
 
 新开一个终端：
@@ -90,12 +111,14 @@ http://localhost:5173
 ## 如何测试
 
 1. 先启动后端。
-2. 再启动前端。
-3. 打开 `http://localhost:5173`。
-4. 选择模式 A，输入一张公网可访问的图片 URL。
-5. 点击“开始安全检查”。
-6. 页面主区域只会展示 Coze 返回的 `answer`。
-7. 如需查看 `analysis_json`、`feedback_record`、`feedback_id`，展开“调试信息”。
+2. 如果要使用本地上传，再启动 `npm run tunnel`。
+3. 再启动前端。
+4. 打开 `http://localhost:5173`。
+5. 模式 A：输入一张公网可访问的图片 URL。
+6. 模式 B：选择本地 jpg、jpeg、png 图片。
+7. 点击“开始安全检查”。
+8. 页面主区域只会展示 Coze 返回的 `answer`。
+9. 如需查看 `analysis_json`、`feedback_record`、`feedback_id`，展开“调试信息”。
 
 ## 图片输入模式
 
@@ -105,7 +128,9 @@ http://localhost:5173
 
 ### 模式 B：本地上传
 
-当前使用 `mockUploadImage` 模拟上传，并返回一个占位图片 URL。后续可以把 `client/src/services/mockUploadImage.ts` 替换为真实图床或对象存储上传逻辑。
+本地图片会先上传到后端 `server/uploads/`，后端再用 Cloudflare 临时通道生成公网图片 URL，并调用 Coze 工作流分析。
+
+比赛或演示时，请保持 `npm run tunnel` 的窗口打开。后续如果接入正式图床或对象存储，可以用固定的 `PUBLIC_BASE_URL` 或替换上传逻辑。
 
 ## 后端接口
 
@@ -144,6 +169,15 @@ http://localhost:5173
 - `COZE_API_URL` 是否正确。
 - 图片 URL 是否公网可访问。
 - Coze 工作流是否已发布并可运行。
+- 如果使用本地上传，`npm run tunnel` 是否正在运行。
+
+如果页面显示 404，请重点检查 Coze API 地址是否完全一致。本项目当前默认地址是：
+
+```text
+https://79jnts5ykd.coze.site/run
+```
+
+如果页面提示 URL 不可访问、SSL 超时或 network error，说明后端已经连到 Coze，但 Coze 云端无法访问你输入的那张图片。请换一张稳定的公网图片 URL 测试。
 
 ### npm 命令不可用
 

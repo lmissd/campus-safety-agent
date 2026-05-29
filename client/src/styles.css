@@ -221,6 +221,14 @@ button:disabled {
   display: none;
 }
 
+.mode-note {
+  margin: 10px 2px 0;
+  color: #6a716f;
+  font-size: 0.96rem;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
 .preview-frame {
   display: grid;
   place-items: center;

@@ -1,8 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { AlertCircle, Camera, FileImage, Link2, Loader2, ShieldCheck, Sparkles } from "lucide-react";
 import { WorkflowProgress } from "./components/WorkflowProgress";
-import { analyzeImage, AnalyzeError, AnalyzeResponse } from "./services/api";
-import { mockUploadImage } from "./services/mockUploadImage";
+import { analyzeImage, analyzeUploadedImage, AnalyzeError, AnalyzeResponse } from "./services/api";
 
 type InputMode = "url" | "upload";
 
@@ -58,8 +57,7 @@ function App() {
 
     try {
       const workflowPromise = playWorkflow();
-      const finalImageUrl = mode === "url" ? imageUrl.trim() : await mockUploadImage(file!);
-      const data = await analyzeImage(finalImageUrl);
+      const data = mode === "url" ? await analyzeImage(imageUrl.trim()) : await analyzeUploadedImage(file!);
       await workflowPromise;
       setDone(true);
       setActiveStep(7);
@@ -134,15 +132,20 @@ function App() {
               />
             </label>
           ) : (
-            <label className="upload-box">
-              <Camera size={28} />
-              <span>{file ? file.name : "选择校园或家庭环境图片"}</span>
-              <input
-                accept="image/png,image/jpeg,image/jpg"
-                type="file"
-                onChange={(event) => setFile(event.target.files?.[0] || null)}
-              />
-            </label>
+            <>
+              <label className="upload-box">
+                <Camera size={28} />
+                <span>{file ? file.name : "选择校园或家庭环境图片"}</span>
+                <input
+                  accept="image/png,image/jpeg,image/jpg"
+                  type="file"
+                  onChange={(event) => setFile(event.target.files?.[0] || null)}
+                />
+              </label>
+              <p className="mode-note">
+                本地图片会先传到后端，再通过临时公网地址交给 Coze 分析。
+              </p>
+            </>
           )}
 
           <div className="preview-frame">
@@ -191,6 +194,9 @@ function App() {
                       status: debugData.status ?? null,
                       message: debugData.message ?? null,
                       detail: debugData.detail ?? null,
+                      coze_error_message: debugData.coze_error_message ?? null,
+                      uploaded_image_url: debugData.uploaded_image_url ?? null,
+                      uploaded_file_name: debugData.uploaded_file_name ?? null,
                       analysis_json: debugData.analysis_json ?? null,
                       feedback_record: debugData.feedback_record ?? null,
                       feedback_id: debugData.feedback_id ?? null,

@@ -4,5 +4,7 @@ client/dist/
 *.tsbuildinfo
 .env
 .env.local
+server/.public-url
+server/uploads/
 .DS_Store
 *.log
