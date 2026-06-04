@@ -1,8 +1,8 @@
 # 小小校园安全侦探 Coze 工作流版
 
-这是一个 React + Vite + TypeScript + Node.js/Express 项目，用来调用已经部署好的 Coze《小小校园安全侦探》工作流 API。
+这是一个 React + Vite + TypeScript + Node.js/Express 项目，用来调用已经部署好的 Coze《小小校园安全侦探》升级工作流 API。
 
-前端只请求自己的后端接口 `/api/analyze`，Coze API Token 只保存在后端 `server/.env` 中，不会暴露给浏览器。
+前端只请求自己的后端接口 `/api/analyze`，Coze API Token 只保存在后端 `server/.env` 中，不会暴露给浏览器。新版工作流支持“整改前图片 + 小朋友观察 + 整改后图片”。
 
 ## 项目结构
 
@@ -114,11 +114,12 @@ http://localhost:5173
 2. 如果要使用本地上传，再启动 `npm run tunnel`。
 3. 再启动前端。
 4. 打开 `http://localhost:5173`。
-5. 模式 A：输入一张公网可访问的图片 URL。
-6. 模式 B：选择本地 jpg、jpeg、png 图片。
-7. 点击“开始安全检查”。
-8. 页面主区域只会展示 Coze 返回的 `answer`。
-9. 如需查看 `analysis_json`、`feedback_record`、`feedback_id`，展开“调试信息”。
+5. 模式 A：输入公网可访问的整改前图片 URL，也可以填写整改后图片 URL。
+6. 模式 B：选择本地 jpg、jpeg、png 整改前图片，也可以选择整改后图片。
+7. 可选填写“小朋友观察”。
+8. 点击“开始安全检查”。
+9. 页面主区域只会展示 Coze 返回的 `answer`。
+10. 如需查看 `analysis_json`、`feedback_record`、`feedback_id` 或请求预览，展开“调试信息”。
 
 ## 图片输入模式
 
@@ -136,12 +137,16 @@ http://localhost:5173
 
 ### POST `/api/analyze`
 
-前端请求：
+前端使用 `multipart/form-data` 请求，可以上传本地图片，也可以提交 URL。
 
-```json
-{
-  "imageUrl": "图片URL"
-}
+可提交字段：
+
+```text
+image: 整改前图片文件，可选其一
+imageUrl: 整改前图片 URL，可选其一
+child_observation: 小朋友观察文字，可不填
+after_image: 整改后图片文件，可不填
+afterImageUrl: 整改后图片 URL，可不填
 ```
 
 后端转发给 Coze：
@@ -149,7 +154,12 @@ http://localhost:5173
 ```json
 {
   "image": {
-    "url": "图片URL",
+    "url": "整改前图片URL",
+    "file_type": "image"
+  },
+  "child_observation": "小朋友观察文字",
+  "after_image": {
+    "url": "整改后图片URL",
     "file_type": "image"
   }
 }

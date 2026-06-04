@@ -55,12 +55,7 @@ function parseUrl(value) {
   }
 }
 
-function isMockUploadUrl(value) {
-  const parsed = parseUrl(value);
-  return parsed?.hostname === "example.com" && parsed.pathname.includes("/mock-campus-safety/");
-}
-
-function isLocalImageUrl(value) {
+function isLocalUrl(value) {
   const parsed = parseUrl(value);
   return ["localhost", "127.0.0.1", "::1"].includes(parsed?.hostname || "");
 }
@@ -81,7 +76,7 @@ function getConfiguredPublicBaseUrl() {
       return fromFile;
     }
   } catch {
-    // The file is optional. It is written by the local tunnel helper script.
+    // Optional file written by server/start-tunnel.ps1.
   }
 
   return "";
@@ -89,7 +84,7 @@ function getConfiguredPublicBaseUrl() {
 
 function getPublicBaseUrl(req) {
   const configured = getConfiguredPublicBaseUrl();
-  if (configured && !isLocalImageUrl(configured)) {
+  if (configured && !isLocalUrl(configured)) {
     return configured;
   }
 
@@ -110,6 +105,24 @@ function buildUploadedImageUrl(req, file) {
   return `${publicBaseUrl}/uploads/${encodeURIComponent(file.filename)}`;
 }
 
+function assertRemoteImageUrl(value, fieldLabel) {
+  const imageUrl = typeof value === "string" ? value.trim() : "";
+  if (!imageUrl) {
+    return "";
+  }
+
+  const parsed = parseUrl(imageUrl);
+  if (!parsed || !["http:", "https:"].includes(parsed.protocol)) {
+    throw new Error(`${fieldLabel} 必须是 http:// 或 https:// 开头的图片 URL。`);
+  }
+
+  if (isLocalUrl(imageUrl)) {
+    throw new Error(`${fieldLabel} 不能是 localhost，本地图片请使用“本地上传”模式。`);
+  }
+
+  return imageUrl;
+}
+
 function getCozeErrorMessage(payload) {
   if (!payload) {
     return "";
@@ -123,18 +136,20 @@ function getCozeErrorMessage(payload) {
     return "";
   }
 
-  const record = payload;
   for (const key of ["error_message", "msg", "message", "answer"]) {
-    if (typeof record[key] === "string" && record[key].trim()) {
-      return record[key].trim();
+    if (typeof payload[key] === "string" && payload[key].trim()) {
+      return payload[key].trim();
     }
   }
 
-  return getCozeErrorMessage(record.detail) || getCozeErrorMessage(record.data);
+  return getCozeErrorMessage(payload.detail) || getCozeErrorMessage(payload.data);
 }
 
-function uploadSingleImage(req, res, next) {
-  imageUpload.single("image")(req, res, (error) => {
+function uploadFields(req, res, next) {
+  imageUpload.fields([
+    { name: "image", maxCount: 1 },
+    { name: "after_image", maxCount: 1 },
+  ])(req, res, (error) => {
     if (!error) {
       next();
       return;
@@ -148,13 +163,82 @@ function uploadSingleImage(req, res, next) {
   });
 }
 
-async function callCozeWithImageUrl(imageUrl, res, extraPayload = {}) {
+function getUploadedFile(req, fieldName) {
+  return Array.isArray(req.files?.[fieldName]) ? req.files[fieldName][0] : null;
+}
+
+function resolveImageInput(req, fieldName, urlFieldName, label, required = false) {
+  const uploadedFile = getUploadedFile(req, fieldName);
+  if (uploadedFile) {
+    const imageUrl = buildUploadedImageUrl(req, uploadedFile);
+    if (!imageUrl) {
+      throw new Error(
+        `${label} 已上传到后端，但 Coze 还看不到这张本地图片。请先运行 npm run tunnel，或在 server/.env 设置 PUBLIC_BASE_URL。`,
+      );
+    }
+
+    return {
+      url: imageUrl,
+      file_type: "image",
+      uploaded_file_name: uploadedFile.filename,
+    };
+  }
+
+  const imageUrl = assertRemoteImageUrl(req.body?.[urlFieldName], label);
+  if (imageUrl) {
+    return {
+      url: imageUrl,
+      file_type: "image",
+    };
+  }
+
+  if (required) {
+    throw new Error(`请提供${label}。`);
+  }
+
+  return {
+    url: "",
+    file_type: "default",
+  };
+}
+
+function buildWorkflowPayload(req) {
+  const image = resolveImageInput(req, "image", "imageUrl", "整改前图片", true);
+  const afterImage = resolveImageInput(req, "after_image", "afterImageUrl", "整改后图片", false);
+  const childObservation = typeof req.body?.child_observation === "string" ? req.body.child_observation.trim() : "";
+
+  return {
+    cozePayload: {
+      image: {
+        url: image.url,
+        file_type: image.file_type,
+      },
+      child_observation: childObservation,
+      after_image: {
+        url: afterImage.url,
+        file_type: afterImage.file_type,
+      },
+    },
+    debugPayload: {
+      image_url: image.url,
+      after_image_url: afterImage.url || null,
+      image_file_name: image.uploaded_file_name || null,
+      after_image_file_name: afterImage.uploaded_file_name || null,
+      child_observation: childObservation || null,
+    },
+  };
+}
+
+async function callCozeWorkflow(cozePayload, res, extraPayload = {}) {
   if (!COZE_API_TOKEN) {
     return res.status(500).json({
       ok: false,
       message: "后端还没有配置 COZE_API_TOKEN。请在 server/.env 中填写 Token。",
     });
   }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5 * 60 * 1000);
 
   try {
     const cozeResponse = await fetch(COZE_API_URL, {
@@ -163,12 +247,8 @@ async function callCozeWithImageUrl(imageUrl, res, extraPayload = {}) {
         Authorization: `Bearer ${COZE_API_TOKEN}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        image: {
-          url: imageUrl,
-          file_type: "image",
-        },
-      }),
+      body: JSON.stringify(cozePayload),
+      signal: controller.signal,
     });
 
     const responseText = await cozeResponse.text();
@@ -184,7 +264,7 @@ async function callCozeWithImageUrl(imageUrl, res, extraPayload = {}) {
       const message =
         cozeResponse.status === 404
           ? `Coze 工作流地址没有找到。当前后端使用的是 ${COZE_API_URL}，请确认 Coze 发布页面里的接口地址完全一致。`
-          : "Coze 工作流调用失败，请检查 Token、图片 URL 或工作流状态。";
+          : "Coze 工作流调用失败，请检查 Token、图片 URL、输入参数或工作流状态。";
 
       return res.status(cozeResponse.status).json({
         ok: false,
@@ -192,6 +272,7 @@ async function callCozeWithImageUrl(imageUrl, res, extraPayload = {}) {
         status: cozeResponse.status,
         coze_error_message: cozeErrorMessage,
         detail: payload,
+        request_preview: cozePayload,
         ...extraPayload,
       });
     }
@@ -203,12 +284,18 @@ async function callCozeWithImageUrl(imageUrl, res, extraPayload = {}) {
 
     return res.json(responsePayload);
   } catch (error) {
+    const isTimeout = error instanceof Error && error.name === "AbortError";
     return res.status(502).json({
       ok: false,
-      message: "暂时无法连接 Coze 工作流，请稍后再试。",
+      message: isTimeout
+        ? "Coze 工作流执行超过 5 分钟，请稍后重试，或检查工作流是否可以改为异步执行。"
+        : "暂时无法连接 Coze 工作流，请稍后再试。",
       detail: error instanceof Error ? error.message : String(error),
+      request_preview: cozePayload,
       ...extraPayload,
     });
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -218,6 +305,7 @@ app.use(
   }),
 );
 app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: true }));
 app.use("/uploads", express.static(uploadDir));
 
 app.get("/api/health", (_req, res) => {
@@ -230,103 +318,21 @@ app.get("/api/health", (_req, res) => {
     cozeApiHost: cozeUrl?.host || "invalid-url",
     cozeApiPath: cozeUrl?.pathname || "",
     publicBaseUrl: publicBaseUrl || null,
-    localUploadReady: Boolean(publicBaseUrl && !isLocalImageUrl(publicBaseUrl)),
+    localUploadReady: Boolean(publicBaseUrl && !isLocalUrl(publicBaseUrl)),
+    workflowVersion: "before-observation-after",
   });
 });
 
-app.post("/api/upload", uploadSingleImage, (req, res) => {
-  if (!req.file) {
+app.post("/api/analyze", uploadFields, async (req, res) => {
+  try {
+    const { cozePayload, debugPayload } = buildWorkflowPayload(req);
+    return callCozeWorkflow(cozePayload, res, debugPayload);
+  } catch (error) {
     return res.status(400).json({
       ok: false,
-      message: "请先选择一张图片。",
+      message: error instanceof Error ? error.message : String(error),
     });
   }
-
-  const imageUrl = buildUploadedImageUrl(req, req.file);
-  if (!imageUrl) {
-    return res.status(500).json({
-      ok: false,
-      message:
-        "图片已经上传到后端，但还没有公网访问地址。请先启动 Cloudflare 临时通道，或在 server/.env 设置 PUBLIC_BASE_URL。",
-      detail: {
-        savedAs: req.file.filename,
-        localPath: `/uploads/${req.file.filename}`,
-      },
-    });
-  }
-
-  return res.json({
-    ok: true,
-    imageUrl,
-    fileName: req.file.filename,
-  });
-});
-
-app.post("/api/analyze-upload", uploadSingleImage, async (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({
-      ok: false,
-      message: "请先选择一张图片。",
-    });
-  }
-
-  const imageUrl = buildUploadedImageUrl(req, req.file);
-  if (!imageUrl) {
-    return res.status(500).json({
-      ok: false,
-      message:
-        "图片已经上传到后端，但 Coze 还看不到这张本地图片。请先启动 Cloudflare 临时通道，或在 server/.env 设置 PUBLIC_BASE_URL。",
-      detail: {
-        savedAs: req.file.filename,
-        localPath: `/uploads/${req.file.filename}`,
-      },
-    });
-  }
-
-  return callCozeWithImageUrl(imageUrl, res, {
-    uploaded_image_url: imageUrl,
-    uploaded_file_name: req.file.filename,
-  });
-});
-
-app.post("/api/analyze", async (req, res) => {
-  const imageUrl = typeof req.body?.imageUrl === "string" ? req.body.imageUrl.trim() : "";
-
-  if (!imageUrl) {
-    return res.status(400).json({
-      ok: false,
-      message: "请先提供图片 URL。",
-    });
-  }
-
-  const parsedImageUrl = parseUrl(imageUrl);
-  if (!parsedImageUrl || !["http:", "https:"].includes(parsedImageUrl.protocol)) {
-    return res.status(400).json({
-      ok: false,
-      message: "请输入以 http:// 或 https:// 开头的图片 URL。",
-    });
-  }
-
-  if (isMockUploadUrl(imageUrl)) {
-    return res.status(400).json({
-      ok: false,
-      message:
-        "本地上传模式目前只是预览演示，还没有接入真实图床。Coze 需要能在公网访问的图片 URL，请先切换到“图片 URL”模式测试。",
-      detail: {
-        mockImageUrl: imageUrl,
-        nextStep: "后续把 client/src/services/mockUploadImage.ts 替换成真实对象存储上传即可。",
-      },
-    });
-  }
-
-  if (isLocalImageUrl(imageUrl)) {
-    return res.status(400).json({
-      ok: false,
-      message: "Coze 云端无法访问 localhost 或本机图片地址，请使用公网可访问的图片 URL。",
-    });
-  }
-
-  return callCozeWithImageUrl(imageUrl, res);
 });
 
 app.use((req, res) => {

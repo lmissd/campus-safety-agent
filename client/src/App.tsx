@@ -1,27 +1,24 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { AlertCircle, Camera, FileImage, Link2, Loader2, ShieldCheck, Sparkles } from "lucide-react";
+import {
+  AlertCircle,
+  Camera,
+  CheckCircle2,
+  FileImage,
+  Link2,
+  Loader2,
+  MessageSquareText,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
 import { WorkflowProgress } from "./components/WorkflowProgress";
-import { analyzeImage, analyzeUploadedImage, AnalyzeError, AnalyzeResponse } from "./services/api";
+import { analyzeSafetyWorkflow, AnalyzeError, AnalyzeResponse } from "./services/api";
 
-type InputMode = "url" | "upload";
+type ImageMode = "upload" | "url";
 
-const workflowDelay = 520;
+const workflowDelay = 460;
 
-function App() {
-  const [mode, setMode] = useState<InputMode>("url");
-  const [imageUrl, setImageUrl] = useState("");
-  const [file, setFile] = useState<File | null>(null);
+function useImagePreview(file: File | null) {
   const [previewUrl, setPreviewUrl] = useState("");
-  const [answer, setAnswer] = useState("");
-  const [debugData, setDebugData] = useState<AnalyzeResponse | null>(null);
-  const [error, setError] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [activeStep, setActiveStep] = useState(0);
-  const [done, setDone] = useState(false);
-
-  const canSubmit = useMemo(() => {
-    return mode === "url" ? imageUrl.trim().length > 0 : Boolean(file);
-  }, [file, imageUrl, mode]);
 
   useEffect(() => {
     if (!file) {
@@ -34,10 +31,34 @@ function App() {
     return () => URL.revokeObjectURL(objectUrl);
   }, [file]);
 
+  return previewUrl;
+}
+
+function App() {
+  const [imageMode, setImageMode] = useState<ImageMode>("upload");
+  const [beforeImageUrl, setBeforeImageUrl] = useState("");
+  const [afterImageUrl, setAfterImageUrl] = useState("");
+  const [beforeFile, setBeforeFile] = useState<File | null>(null);
+  const [afterFile, setAfterFile] = useState<File | null>(null);
+  const [childObservation, setChildObservation] = useState("");
+  const [answer, setAnswer] = useState("");
+  const [debugData, setDebugData] = useState<AnalyzeResponse | null>(null);
+  const [error, setError] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [activeStep, setActiveStep] = useState(0);
+  const [done, setDone] = useState(false);
+
+  const beforePreview = useImagePreview(beforeFile);
+  const afterPreview = useImagePreview(afterFile);
+
+  const canSubmit = useMemo(() => {
+    return imageMode === "upload" ? Boolean(beforeFile) : beforeImageUrl.trim().length > 0;
+  }, [beforeFile, beforeImageUrl, imageMode]);
+
   async function playWorkflow() {
     setDone(false);
     setActiveStep(0);
-    for (let index = 0; index < 8; index += 1) {
+    for (let index = 0; index < 10; index += 1) {
       setActiveStep(index);
       await new Promise((resolve) => window.setTimeout(resolve, workflowDelay));
     }
@@ -46,7 +67,7 @@ function App() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSubmit) {
-      setError(mode === "url" ? "请先输入图片 URL。" : "请先选择一张图片。");
+      setError(imageMode === "upload" ? "请先选择整改前图片。" : "请先输入整改前图片 URL。");
       return;
     }
 
@@ -57,10 +78,17 @@ function App() {
 
     try {
       const workflowPromise = playWorkflow();
-      const data = mode === "url" ? await analyzeImage(imageUrl.trim()) : await analyzeUploadedImage(file!);
+      const data = await analyzeSafetyWorkflow({
+        imageFile: imageMode === "upload" ? beforeFile : null,
+        imageUrl: imageMode === "url" ? beforeImageUrl : "",
+        childObservation,
+        afterImageFile: imageMode === "upload" ? afterFile : null,
+        afterImageUrl: imageMode === "url" ? afterImageUrl : "",
+      });
+
       await workflowPromise;
       setDone(true);
-      setActiveStep(7);
+      setActiveStep(9);
       setDebugData(data);
       setAnswer(data.answer || "AI 已完成检查，但没有返回 answer 字段。");
     } catch (caughtError) {
@@ -76,7 +104,8 @@ function App() {
     }
   }
 
-  const activeImage = mode === "url" ? imageUrl.trim() : previewUrl;
+  const beforeDisplayImage = imageMode === "upload" ? beforePreview : beforeImageUrl.trim();
+  const afterDisplayImage = imageMode === "upload" ? afterPreview : afterImageUrl.trim();
 
   return (
     <main className="page-shell">
@@ -84,10 +113,10 @@ function App() {
         <div className="hero-copy">
           <div className="hero-badge">
             <ShieldCheck size={18} />
-            Coze 工作流 API 安全代理版
+            Coze 升级工作流 API 安全代理版
           </div>
           <h1>小小校园安全侦探</h1>
-          <p>上传或填写图片地址，让 AI 帮小朋友找出身边的小危险。</p>
+          <p>先看小危险，再看改好了吗，让 AI 帮小朋友完成安全观察。</p>
         </div>
         <div className="mascot" aria-hidden="true">
           <Sparkles size={42} />
@@ -98,71 +127,126 @@ function App() {
       <section className="layout">
         <form className="panel input-panel" onSubmit={handleSubmit}>
           <div className="section-title">
-            <span>图片输入</span>
-            <strong>{mode === "url" ? "模式 A" : "模式 B"}</strong>
+            <span>安全检查输入</span>
+            <strong>{imageMode === "upload" ? "本地上传" : "图片 URL"}</strong>
           </div>
 
           <div className="mode-tabs" role="tablist" aria-label="图片输入模式">
             <button
-              className={mode === "url" ? "selected" : ""}
+              className={imageMode === "upload" ? "selected" : ""}
               type="button"
-              onClick={() => setMode("url")}
-            >
-              <Link2 size={18} />
-              图片 URL
-            </button>
-            <button
-              className={mode === "upload" ? "selected" : ""}
-              type="button"
-              onClick={() => setMode("upload")}
+              onClick={() => setImageMode("upload")}
             >
               <FileImage size={18} />
               本地上传
             </button>
+            <button
+              className={imageMode === "url" ? "selected" : ""}
+              type="button"
+              onClick={() => setImageMode("url")}
+            >
+              <Link2 size={18} />
+              图片 URL
+            </button>
           </div>
 
-          {mode === "url" ? (
-            <label className="field">
-              <span>图片 URL</span>
-              <input
-                type="url"
-                value={imageUrl}
-                onChange={(event) => setImageUrl(event.target.value)}
-                placeholder="https://example.com/classroom.jpg"
-              />
-            </label>
-          ) : (
+          {imageMode === "upload" ? (
             <>
-              <label className="upload-box">
+              <label className="upload-box required">
                 <Camera size={28} />
-                <span>{file ? file.name : "选择校园或家庭环境图片"}</span>
+                <span>{beforeFile ? beforeFile.name : "选择整改前图片"}</span>
                 <input
                   accept="image/png,image/jpeg,image/jpg"
                   type="file"
-                  onChange={(event) => setFile(event.target.files?.[0] || null)}
+                  onChange={(event) => setBeforeFile(event.target.files?.[0] || null)}
                 />
               </label>
+
+              <label className="upload-box">
+                <CheckCircle2 size={28} />
+                <span>{afterFile ? afterFile.name : "选择整改后图片，可不填"}</span>
+                <input
+                  accept="image/png,image/jpeg,image/jpg"
+                  type="file"
+                  onChange={(event) => setAfterFile(event.target.files?.[0] || null)}
+                />
+              </label>
+
               <p className="mode-note">
-                本地图片会先传到后端，再通过临时公网地址交给 Coze 分析。
+                本地图片会先传到后端，再通过临时公网地址交给 Coze。整改后图片可以稍后再补。
               </p>
+            </>
+          ) : (
+            <>
+              <label className="field">
+                <span>整改前图片 URL</span>
+                <input
+                  type="url"
+                  value={beforeImageUrl}
+                  onChange={(event) => setBeforeImageUrl(event.target.value)}
+                  placeholder="https://example.com/before.jpg"
+                />
+              </label>
+              <label className="field">
+                <span>整改后图片 URL，可不填</span>
+                <input
+                  type="url"
+                  value={afterImageUrl}
+                  onChange={(event) => setAfterImageUrl(event.target.value)}
+                  placeholder="https://example.com/after.jpg"
+                />
+              </label>
             </>
           )}
 
-          <div className="preview-frame">
-            {activeImage ? (
-              <img src={activeImage} alt="待分析图片预览" />
-            ) : (
-              <div className="empty-preview">
-                <Camera size={36} />
-                <span>这里会显示图片预览</span>
+          <label className="field observation-field">
+            <span>
+              <MessageSquareText size={18} />
+              小朋友观察，可不填
+            </span>
+            <textarea
+              value={childObservation}
+              onChange={(event) => setChildObservation(event.target.value)}
+              placeholder="例如：楼梯旁有玩具，地上有水，我觉得容易滑倒。"
+              rows={4}
+            />
+          </label>
+
+          <div className="preview-grid">
+            <div className="preview-card">
+              <strong>整改前</strong>
+              <div className="preview-frame small-preview">
+                {beforeDisplayImage ? (
+                  <img src={beforeDisplayImage} alt="整改前图片预览" />
+                ) : (
+                  <div className="empty-preview">
+                    <Camera size={30} />
+                    <span>必填图片</span>
+                  </div>
+                )}
               </div>
-            )}
+            </div>
+
+            <div className="preview-card">
+              <strong>整改后</strong>
+              <div className="preview-frame small-preview">
+                {afterDisplayImage ? (
+                  <img src={afterDisplayImage} alt="整改后图片预览" />
+                ) : (
+                  <div className="empty-preview">
+                    <CheckCircle2 size={30} />
+                    <span>可选图片</span>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
 
           <button className="primary-action" disabled={isLoading || !canSubmit} type="submit">
             {isLoading ? <Loader2 className="spin" size={20} /> : <ShieldCheck size={20} />}
             {isLoading ? "正在安全检查" : "开始安全检查"}
           </button>
+          {isLoading && <p className="run-note">升级工作流会分析图片和整改情况，通常需要 1-3 分钟。</p>}
         </form>
 
         <div className="right-column">
@@ -195,8 +279,12 @@ function App() {
                       message: debugData.message ?? null,
                       detail: debugData.detail ?? null,
                       coze_error_message: debugData.coze_error_message ?? null,
-                      uploaded_image_url: debugData.uploaded_image_url ?? null,
-                      uploaded_file_name: debugData.uploaded_file_name ?? null,
+                      image_url: debugData.image_url ?? null,
+                      after_image_url: debugData.after_image_url ?? null,
+                      child_observation: debugData.child_observation ?? null,
+                      image_file_name: debugData.image_file_name ?? null,
+                      after_image_file_name: debugData.after_image_file_name ?? null,
+                      request_preview: debugData.request_preview ?? null,
                       analysis_json: debugData.analysis_json ?? null,
                       feedback_record: debugData.feedback_record ?? null,
                       feedback_id: debugData.feedback_id ?? null,
