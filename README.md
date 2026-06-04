@@ -2,7 +2,19 @@
 
 这是一个 React + Vite + TypeScript + Node.js/Express 项目，用来调用已经部署好的 Coze《小小校园安全侦探》升级工作流 API。
 
-前端只请求自己的后端接口 `/api/analyze`，Coze API Token 只保存在后端 `server/.env` 中，不会暴露给浏览器。新版工作流支持“整改前图片 + 小朋友观察 + 整改后图片”。
+前端只请求自己的后端接口 `/api/analyze`，Coze API Token 只保存在后端环境变量中，不会暴露给浏览器。升级版工作流支持“整改前图片 + 小朋友观察 + 整改后图片”，页面会把 Coze 返回结果整理成适合小学低年级小朋友阅读的安全报告。
+
+## 参赛提交建议
+
+根据《AI 智能体开发专项赛》参赛手册，提交资料需要包含源代码或者网络链接、项目基本信息表、项目报告 PPT、报告视频和过程性记录。配置方式应该在 README 或 PPT 中说明，但不建议让评委现场安装 Node.js、填写 Token、启动本地后端和临时通道。
+
+推荐参赛展示方式：
+
+1. 提交源码压缩包或代码仓库，证明项目真实可运行。
+2. 额外提交一个稳定的线上访问链接，评委打开网页即可体验。
+3. Coze Token 放在部署平台的后端环境变量里，不写进源码。
+4. PPT 中说明“前端 -> 自建后端代理 -> Coze 工作流 API”的安全架构。
+5. 视频中录制一次完整流程：上传整改前图片、填写观察、可选上传整改后图片、点击安全检查、查看儿童版报告和调试信息。
 
 ## 项目结构
 
@@ -18,6 +30,9 @@ campus-safety-agent/
     index.js
     package.json
     .env.example
+  docs/
+    judge_run_guide.md
+  package.json
   README.md
 ```
 
@@ -26,20 +41,21 @@ campus-safety-agent/
 - 不要把 Coze API Token 写进前端代码。
 - 不要创建 `VITE_COZE_API_TOKEN`。
 - 前端只请求 `/api/analyze`。
-- 后端从 `server/.env` 读取 `COZE_API_TOKEN`，再携带 Token 调用 Coze API。
-- 前端主页面只展示 `response.answer`，调试信息默认折叠隐藏。
+- 后端从 `server/.env` 或部署平台环境变量读取 `COZE_API_TOKEN`。
+- 前端默认只展示儿童版安全报告，`analysis_json`、`feedback_record`、`feedback_id` 放在“调试信息”折叠面板里。
 
-## 配置后端 Token
+## 本地开发运行
 
-进入后端目录：
+先安装依赖：
+
+```bash
+npm run install:all
+```
+
+复制后端环境变量文件：
 
 ```bash
 cd server
-```
-
-复制环境变量示例：
-
-```bash
 copy .env.example .env
 ```
 
@@ -49,107 +65,85 @@ copy .env.example .env
 COZE_API_URL=https://79jnts5ykd.coze.site/run
 COZE_API_TOKEN=你的 Coze API Token
 PORT=3001
+PUBLIC_BASE_URL=
 ```
 
-## 启动后端
+启动后端：
 
 ```bash
-cd server
-npm install
-npm run dev
+npm run dev:server
 ```
 
-后端地址：
-
-```text
-http://localhost:3001
-```
-
-健康检查：
-
-```text
-http://localhost:3001/api/health
-```
-
-## 启动本地上传所需的公网临时通道
-
-Coze 工作流运行在云端，不能直接读取你电脑里的本地图片。因此本地上传模式会先把图片传到后端，再通过 Cloudflare 临时通道生成一个公网图片 URL 给 Coze 读取。
-
-后端启动后，再新开一个终端运行：
+新开一个终端，启动前端：
 
 ```bash
-cd server
-npm run tunnel
+npm run dev:client
 ```
 
-看到 `Cloudflare 临时公网地址已启动` 后，不要关闭这个窗口。健康检查里如果出现：
-
-```json
-{
-  "localUploadReady": true
-}
-```
-
-说明本地上传模式已经可以真正使用。
-
-## 启动前端
-
-新开一个终端：
-
-```bash
-cd client
-npm install
-npm run dev
-```
-
-前端地址：
+访问：
 
 ```text
 http://localhost:5173
 ```
 
-## 如何测试
+## 本地上传图片
 
-1. 先启动后端。
-2. 如果要使用本地上传，再启动 `npm run tunnel`。
-3. 再启动前端。
-4. 打开 `http://localhost:5173`。
-5. 模式 A：输入公网可访问的整改前图片 URL，也可以填写整改后图片 URL。
-6. 模式 B：选择本地 jpg、jpeg、png 整改前图片，也可以选择整改后图片。
-7. 可选填写“小朋友观察”。
-8. 点击“开始安全检查”。
-9. 页面主区域只会展示 Coze 返回的 `answer`。
-10. 如需查看 `analysis_json`、`feedback_record`、`feedback_id` 或请求预览，展开“调试信息”。
+Coze 工作流运行在云端，不能直接读取电脑里的本地文件。开发模式下如果要让“本地上传”真正可用，需要给后端开一个临时公网地址：
 
-## 图片输入模式
-
-### 模式 A：图片 URL
-
-适合直接测试 Coze 工作流。图片 URL 必须能被 Coze 服务访问。
-
-### 模式 B：本地上传
-
-本地图片会先上传到后端 `server/uploads/`，后端再用 Cloudflare 临时通道生成公网图片 URL，并调用 Coze 工作流分析。
-
-比赛或演示时，请保持 `npm run tunnel` 的窗口打开。后续如果接入正式图床或对象存储，可以用固定的 `PUBLIC_BASE_URL` 或替换上传逻辑。
-
-## 后端接口
-
-### POST `/api/analyze`
-
-前端使用 `multipart/form-data` 请求，可以上传本地图片，也可以提交 URL。
-
-可提交字段：
-
-```text
-image: 整改前图片文件，可选其一
-imageUrl: 整改前图片 URL，可选其一
-child_observation: 小朋友观察文字，可不填
-after_image: 整改后图片文件，可不填
-afterImageUrl: 整改后图片 URL，可不填
+```bash
+npm run dev:tunnel
 ```
 
-后端转发给 Coze：
+看到健康检查里的 `localUploadReady: true` 后，本地上传图片就可以被 Coze 读取。
+
+健康检查地址：
+
+```text
+http://localhost:3001/api/health
+```
+
+## 评委体验推荐部署方式
+
+为了让评委不用太多操作，推荐把前端和后端部署成一个 Node.js 应用。
+
+构建前端：
+
+```bash
+npm run build
+```
+
+启动生产服务：
+
+```bash
+npm run start
+```
+
+构建后，后端会自动托管 `client/dist`，因此只需要打开后端地址即可访问完整网页：
+
+```text
+http://localhost:3001
+```
+
+正式部署到云平台后，评委只需要打开你的公网地址，例如：
+
+```text
+https://你的项目域名
+```
+
+线上环境变量示例：
+
+```env
+COZE_API_URL=https://79jnts5ykd.coze.site/run
+COZE_API_TOKEN=真实 Token 只填在部署平台后台
+PORT=3001
+PUBLIC_BASE_URL=https://你的项目域名
+```
+
+如果部署平台会自动提供公网域名，`PUBLIC_BASE_URL` 可以不填，后端会尝试从访问请求中推断公网地址。
+
+## OpenAI/Coze 工作流调用说明
+
+前端提交 `multipart/form-data` 到 `/api/analyze`，后端转换成 Coze 工作流需要的格式：
 
 ```json
 {
@@ -165,30 +159,25 @@ afterImageUrl: 整改后图片 URL，可不填
 }
 ```
 
-## 常见问题
+如果没有整改后图片，后端会传：
 
-### 前端提示后端没有配置 Token
-
-请检查 `server/.env` 是否存在，以及 `COZE_API_TOKEN` 是否已经填写。
-
-### Coze 调用失败
-
-请检查：
-
-- Token 是否正确。
-- `COZE_API_URL` 是否正确。
-- 图片 URL 是否公网可访问。
-- Coze 工作流是否已发布并可运行。
-- 如果使用本地上传，`npm run tunnel` 是否正在运行。
-
-如果页面显示 404，请重点检查 Coze API 地址是否完全一致。本项目当前默认地址是：
-
-```text
-https://79jnts5ykd.coze.site/run
+```json
+{
+  "url": "",
+  "file_type": "default"
+}
 ```
 
-如果页面提示 URL 不可访问、SSL 超时或 network error，说明后端已经连到 Coze，但 Coze 云端无法访问你输入的那张图片。请换一张稳定的公网图片 URL 测试。
+## 比赛材料中可以这样说明配置
 
-### npm 命令不可用
+PPT 或说明文档中建议写清楚：
 
-请安装 Node.js LTS 版本，并重新打开终端。
+- 前端页面负责上传图片、展示工作流进度和儿童版安全报告。
+- 后端代理负责保存上传图片、生成可访问图片地址、保护 Coze Token、调用 Coze 工作流。
+- Coze 工作流负责多模态图片理解、风险识别、风险等级判断、安全建议生成和反馈记录。
+- Token 不放在网页里，避免泄露。
+- 评委体验使用线上部署链接，评委不需要填写环境变量。
+
+## 注意事项
+
+本系统只用于儿童安全教育提醒，不替代老师、家长或专业安全检查。高风险场景必须提醒小朋友找老师、家长或其他大人帮忙。

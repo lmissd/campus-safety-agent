@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "set \"PATH=C:\\Program Files\\nodejs;%PATH%\" && node --watch ./index.js",
-    "start": "set \"PATH=C:\\Program Files\\nodejs;%PATH%\" && node ./index.js",
+    "dev": "node --watch ./index.js",
+    "start": "node ./index.js",
     "tunnel": "powershell -ExecutionPolicy Bypass -File ./start-tunnel.ps1"
   },
   "dependencies": {

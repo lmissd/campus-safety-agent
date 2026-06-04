@@ -13,12 +13,16 @@ dotenv.config({ path: path.join(__dirname, ".env") });
 const app = express();
 const uploadDir = path.join(__dirname, "uploads");
 const publicUrlFile = path.join(__dirname, ".public-url");
+const clientDistDir = path.join(__dirname, "..", "client", "dist");
+const clientIndexFile = path.join(clientDistDir, "index.html");
 
 const PORT = Number(process.env.PORT || 3001);
 const COZE_API_URL = (process.env.COZE_API_URL || "https://79jnts5ykd.coze.site/run").trim();
 const COZE_API_TOKEN = (process.env.COZE_API_TOKEN || "").trim();
+const hasBuiltClient = fs.existsSync(clientIndexFile);
 
 fs.mkdirSync(uploadDir, { recursive: true });
+app.set("trust proxy", true);
 
 const imageUpload = multer({
   storage: multer.diskStorage({
@@ -307,10 +311,15 @@ app.use(
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use("/uploads", express.static(uploadDir));
+if (hasBuiltClient) {
+  app.use(express.static(clientDistDir));
+}
 
-app.get("/api/health", (_req, res) => {
+app.get("/api/health", (req, res) => {
   const cozeUrl = parseUrl(COZE_API_URL);
-  const publicBaseUrl = getConfiguredPublicBaseUrl();
+  const configuredPublicBaseUrl = getConfiguredPublicBaseUrl();
+  const inferredPublicBaseUrl = getPublicBaseUrl(req);
+  const publicBaseUrl = configuredPublicBaseUrl || inferredPublicBaseUrl;
   res.json({
     ok: true,
     service: "campus-safety-agent-server",
@@ -318,8 +327,10 @@ app.get("/api/health", (_req, res) => {
     cozeApiHost: cozeUrl?.host || "invalid-url",
     cozeApiPath: cozeUrl?.pathname || "",
     publicBaseUrl: publicBaseUrl || null,
+    publicBaseUrlSource: configuredPublicBaseUrl ? "configured" : inferredPublicBaseUrl ? "request-host" : "missing",
     localUploadReady: Boolean(publicBaseUrl && !isLocalUrl(publicBaseUrl)),
     workflowVersion: "before-observation-after",
+    frontendServedByBackend: hasBuiltClient,
   });
 });
 
@@ -335,13 +346,34 @@ app.post("/api/analyze", uploadFields, async (req, res) => {
   }
 });
 
+app.get("*", (req, res, next) => {
+  if (req.path.startsWith("/api/")) {
+    next();
+    return;
+  }
+
+  if (hasBuiltClient) {
+    res.sendFile(clientIndexFile);
+    return;
+  }
+
+  next();
+});
+
 app.use((req, res) => {
   res.status(404).json({
     ok: false,
-    message: `接口不存在：${req.method} ${req.path}`,
+    message: hasBuiltClient
+      ? `接口不存在：${req.method} ${req.path}`
+      : `接口不存在：${req.method} ${req.path}。如果想用后端直接打开网页，请先在 client 目录运行 npm run build。`,
   });
 });
 
 app.listen(PORT, () => {
   console.log(`Campus Safety Agent server is running at http://localhost:${PORT}`);
+  if (hasBuiltClient) {
+    console.log("Frontend build is being served by the backend.");
+  } else {
+    console.log("Frontend build not found. Run npm run build in the client directory for one-address production mode.");
+  }
 });
