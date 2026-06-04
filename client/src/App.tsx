@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { WorkflowProgress } from "./components/WorkflowProgress";
 import { analyzeSafetyWorkflow, AnalyzeError, AnalyzeResponse } from "./services/api";
+import { formatChildFriendlyReport } from "./services/reportFormatter";
 
 type ImageMode = "upload" | "url";
 
@@ -90,7 +91,7 @@ function App() {
       setDone(true);
       setActiveStep(9);
       setDebugData(data);
-      setAnswer(data.answer || "AI 已完成检查，但没有返回 answer 字段。");
+      setAnswer(formatChildFriendlyReport(data));
     } catch (caughtError) {
       if (caughtError instanceof AnalyzeError) {
         setError(caughtError.message);
