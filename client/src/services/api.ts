@@ -2,6 +2,7 @@ export type AnalyzeResponse = {
   ok?: boolean;
   message?: string;
   status?: number;
+  job_id?: string;
   detail?: unknown;
   coze_error_message?: string;
   answer?: string;
@@ -55,6 +56,10 @@ function buildErrorMessage(data: AnalyzeResponse) {
 
 function buildNetworkErrorMessage() {
   return "安全检查连接中断了。请换一张小一点、清晰一点的 jpg/png 图片再试，或稍后重新点击。";
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
 function canvasToBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
@@ -133,7 +138,7 @@ export async function analyzeSafetyWorkflow(request: AnalyzeRequest): Promise<An
 
   let response: Response;
   try {
-    response = await fetch("/api/analyze", {
+    response = await fetch("/api/analyze-jobs", {
       method: "POST",
       body: formData,
     });
@@ -150,5 +155,40 @@ export async function analyzeSafetyWorkflow(request: AnalyzeRequest): Promise<An
     throw new AnalyzeError(buildErrorMessage(data as AnalyzeResponse), data as AnalyzeResponse);
   }
 
-  return data as AnalyzeResponse;
+  const jobId = typeof (data as AnalyzeResponse).job_id === "string" ? (data as AnalyzeResponse).job_id : "";
+  if (!jobId) {
+    return data as AnalyzeResponse;
+  }
+
+  for (let attempt = 0; attempt < 90; attempt += 1) {
+    await sleep(3000);
+    let jobResponse: Response;
+    try {
+      jobResponse = await fetch(`/api/analyze-jobs/${encodeURIComponent(jobId)}`);
+    } catch {
+      throw new AnalyzeError(buildNetworkErrorMessage(), {
+        ok: false,
+        message: buildNetworkErrorMessage(),
+        job_id: jobId,
+      });
+    }
+
+    const jobData = await jobResponse.json().catch(() => ({}));
+    const jobStatus = typeof jobData.status === "string" ? jobData.status : "";
+    if (jobStatus === "running") {
+      continue;
+    }
+
+    if (!jobResponse.ok || jobStatus === "failed") {
+      throw new AnalyzeError(buildErrorMessage(jobData as AnalyzeResponse), jobData as AnalyzeResponse);
+    }
+
+    return jobData as AnalyzeResponse;
+  }
+
+  throw new AnalyzeError("AI 检查时间有点久，请稍后重新试一次。", {
+    ok: false,
+    message: "AI 检查时间有点久，请稍后重新试一次。",
+    job_id: jobId,
+  });
 }

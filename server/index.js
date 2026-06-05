@@ -15,6 +15,8 @@ const uploadDir = path.join(__dirname, "uploads");
 const publicUrlFile = path.join(__dirname, ".public-url");
 const clientDistDir = path.join(__dirname, "..", "client", "dist");
 const clientIndexFile = path.join(clientDistDir, "index.html");
+const jobs = new Map();
+const JOB_TTL_MS = 20 * 60 * 1000;
 
 const PORT = Number(process.env.PORT || 3001);
 const COZE_API_URL = (process.env.COZE_API_URL || "https://79jnts5ykd.coze.site/run").trim();
@@ -23,6 +25,15 @@ const hasBuiltClient = fs.existsSync(clientIndexFile);
 
 fs.mkdirSync(uploadDir, { recursive: true });
 app.set("trust proxy", true);
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [jobId, job] of jobs.entries()) {
+    if (now - job.createdAt > JOB_TTL_MS) {
+      jobs.delete(jobId);
+    }
+  }
+}, 5 * 60 * 1000).unref();
 
 const imageUpload = multer({
   storage: multer.diskStorage({
@@ -319,6 +330,135 @@ async function callCozeWorkflow(cozePayload, res, extraPayload = {}) {
   }
 }
 
+async function runCozeWorkflow(cozePayload, extraPayload = {}) {
+  if (!COZE_API_TOKEN) {
+    return {
+      statusCode: 500,
+      body: {
+        ok: false,
+        message: "后端还没有配置 COZE_API_TOKEN。请在 server/.env 中填写 Token。",
+      },
+    };
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5 * 60 * 1000);
+
+  try {
+    const cozeResponse = await fetch(COZE_API_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${COZE_API_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(cozePayload),
+      signal: controller.signal,
+    });
+
+    const responseText = await cozeResponse.text();
+    console.log(
+      JSON.stringify({
+        event: "coze_response_async",
+        status: cozeResponse.status,
+        ok: cozeResponse.ok,
+        responseBytes: responseText.length,
+      }),
+    );
+
+    let payload;
+    try {
+      payload = responseText ? JSON.parse(responseText) : {};
+    } catch {
+      payload = { answer: responseText };
+    }
+
+    if (!cozeResponse.ok) {
+      const cozeErrorMessage = getCozeErrorMessage(payload);
+      const message =
+        cozeResponse.status === 404
+          ? `Coze 工作流地址没有找到。当前后端使用的是 ${COZE_API_URL}，请确认 Coze 发布页面里的接口地址完全一致。`
+          : "Coze 工作流调用失败，请检查 Token、图片 URL、输入参数或工作流状态。";
+
+      return {
+        statusCode: cozeResponse.status,
+        body: {
+          ok: false,
+          message,
+          status: cozeResponse.status,
+          coze_error_message: cozeErrorMessage,
+          detail: payload,
+          request_preview: cozePayload,
+          ...extraPayload,
+        },
+      };
+    }
+
+    return {
+      statusCode: 200,
+      body:
+        payload && typeof payload === "object" && !Array.isArray(payload)
+          ? { ...payload, ...extraPayload }
+          : { answer: String(payload || ""), ...extraPayload },
+    };
+  } catch (error) {
+    const isTimeout = error instanceof Error && error.name === "AbortError";
+    return {
+      statusCode: 502,
+      body: {
+        ok: false,
+        message: isTimeout
+          ? "Coze 工作流执行超过 5 分钟，请稍后重试，或检查工作流是否可以改为异步执行。"
+          : "暂时无法连接 Coze 工作流，请稍后再试。",
+        detail: error instanceof Error ? error.message : String(error),
+        request_preview: cozePayload,
+        ...extraPayload,
+      },
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function startAnalyzeJob(cozePayload, debugPayload) {
+  const jobId = crypto.randomUUID();
+  jobs.set(jobId, {
+    id: jobId,
+    status: "running",
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    result: null,
+    error: null,
+  });
+
+  void runCozeWorkflow(cozePayload, debugPayload)
+    .then((result) => {
+      jobs.set(jobId, {
+        id: jobId,
+        status: result.statusCode >= 200 && result.statusCode < 300 ? "succeeded" : "failed",
+        createdAt: jobs.get(jobId)?.createdAt || Date.now(),
+        updatedAt: Date.now(),
+        result: result.body,
+        error: result.statusCode >= 200 && result.statusCode < 300 ? null : result.body,
+      });
+    })
+    .catch((error) => {
+      jobs.set(jobId, {
+        id: jobId,
+        status: "failed",
+        createdAt: jobs.get(jobId)?.createdAt || Date.now(),
+        updatedAt: Date.now(),
+        result: null,
+        error: {
+          ok: false,
+          message: "安全检查任务执行失败，请稍后再试。",
+          detail: error instanceof Error ? error.message : String(error),
+        },
+      });
+    });
+
+  return jobId;
+}
+
 app.use(
   cors({
     origin: ["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -360,6 +500,62 @@ app.post("/api/analyze", uploadFields, async (req, res) => {
       message: error instanceof Error ? error.message : String(error),
     });
   }
+});
+
+app.post("/api/analyze-jobs", uploadFields, async (req, res) => {
+  try {
+    const { cozePayload, debugPayload } = buildWorkflowPayload(req);
+    const jobId = startAnalyzeJob(cozePayload, debugPayload);
+    return res.status(202).json({
+      ok: true,
+      job_id: jobId,
+      status: "running",
+      message: "安全检查任务已开始，请稍等。",
+      ...debugPayload,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      ok: false,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+});
+
+app.get("/api/analyze-jobs/:jobId", (req, res) => {
+  const job = jobs.get(req.params.jobId);
+  if (!job) {
+    return res.status(404).json({
+      ok: false,
+      status: "missing",
+      message: "没有找到这次安全检查任务，请重新开始。",
+    });
+  }
+
+  if (job.status === "running") {
+    return res.json({
+      ok: true,
+      job_id: job.id,
+      status: job.status,
+      message: "AI 还在认真检查图片，请稍等。",
+    });
+  }
+
+  if (job.status === "failed") {
+    return res.status(500).json({
+      job_id: job.id,
+      status: job.status,
+      ...(job.error || {
+        ok: false,
+        message: "安全检查失败，请稍后再试。",
+      }),
+    });
+  }
+
+  return res.json({
+    job_id: job.id,
+    status: job.status,
+    ...(job.result || {}),
+  });
 });
 
 app.get("*", (req, res, next) => {
