@@ -9,9 +9,14 @@ export type AnalyzeResponse = {
   analysis_json?: unknown;
   feedback_record?: unknown;
   feedback_id?: string;
+  main_image_url?: string;
+  before_image_url?: string | null;
   image_url?: string;
   after_image_url?: string | null;
+  has_after_image?: boolean;
+  sent_image_mode?: string;
   image_file_name?: string | null;
+  before_image_file_name?: string | null;
   after_image_file_name?: string | null;
   child_observation?: string | null;
   request_preview?: unknown;
@@ -38,6 +43,11 @@ export class AnalyzeError extends Error {
 
 const MAX_UPLOAD_IMAGE_SIZE = 1.6 * 1024 * 1024;
 const TARGET_IMAGE_EDGE = 1280;
+const COMPARISON_WIDTH = 1600;
+const COMPARISON_HEIGHT = 960;
+const COMPARISON_PADDING = 24;
+const COMPARISON_GAP = 24;
+const COMPARISON_LABEL_HEIGHT = 78;
 
 function buildErrorMessage(data: AnalyzeResponse) {
   const statusText = typeof data?.status === "number" ? `（状态码 ${data.status}）` : "";
@@ -77,6 +87,80 @@ function canvasToBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob>
       quality,
     );
   });
+}
+
+function drawImageContain(
+  context: CanvasRenderingContext2D,
+  image: ImageBitmap,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+) {
+  const imageRatio = image.width / image.height;
+  const boxRatio = width / height;
+  const drawWidth = imageRatio > boxRatio ? width : height * imageRatio;
+  const drawHeight = imageRatio > boxRatio ? width / imageRatio : height;
+  const drawX = x + (width - drawWidth) / 2;
+  const drawY = y + (height - drawHeight) / 2;
+  context.drawImage(image, drawX, drawY, drawWidth, drawHeight);
+}
+
+async function createBeforeAfterComparisonFile(beforeFile: File, afterFile: File): Promise<File | null> {
+  try {
+    const [beforeBitmap, afterBitmap] = await Promise.all([createImageBitmap(beforeFile), createImageBitmap(afterFile)]);
+    const canvas = document.createElement("canvas");
+    canvas.width = COMPARISON_WIDTH;
+    canvas.height = COMPARISON_HEIGHT;
+
+    const context = canvas.getContext("2d");
+    if (!context) {
+      beforeBitmap.close();
+      afterBitmap.close();
+      return null;
+    }
+
+    context.fillStyle = "#f4fbf7";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+
+    context.fillStyle = "#0f766e";
+    context.font = "bold 38px sans-serif";
+    context.textAlign = "center";
+    context.fillText("请对比两张图：左边整改前，右边整改后", canvas.width / 2, 54);
+
+    const panelWidth = (canvas.width - COMPARISON_PADDING * 2 - COMPARISON_GAP) / 2;
+    const panelHeight = canvas.height - COMPARISON_PADDING * 2 - COMPARISON_LABEL_HEIGHT - 54;
+    const panelTop = COMPARISON_LABEL_HEIGHT + COMPARISON_PADDING;
+    const beforeX = COMPARISON_PADDING;
+    const afterX = COMPARISON_PADDING + panelWidth + COMPARISON_GAP;
+
+    const drawPanel = (x: number, label: string, color: string, image: ImageBitmap) => {
+      context.fillStyle = "#ffffff";
+      context.fillRect(x, panelTop, panelWidth, panelHeight);
+      context.strokeStyle = color;
+      context.lineWidth = 8;
+      context.strokeRect(x, panelTop, panelWidth, panelHeight);
+
+      context.fillStyle = color;
+      context.font = "bold 42px sans-serif";
+      context.textAlign = "center";
+      context.fillText(label, x + panelWidth / 2, panelTop - 22);
+
+      drawImageContain(context, image, x + 12, panelTop + 12, panelWidth - 24, panelHeight - 24);
+    };
+
+    drawPanel(beforeX, "整改前", "#ef4444", beforeBitmap);
+    drawPanel(afterX, "整改后", "#16a34a", afterBitmap);
+
+    beforeBitmap.close();
+    afterBitmap.close();
+
+    const blob = await canvasToBlob(canvas, 0.86);
+    return new File([blob], "before-after-comparison.jpg", { type: "image/jpeg" });
+  } catch (error) {
+    console.warn("生成整改前后对比图失败，改用分开上传。", error);
+    return null;
+  }
 }
 
 async function compressImageFile(file: File): Promise<File> {
@@ -121,18 +205,29 @@ export async function analyzeSafetyWorkflow(request: AnalyzeRequest): Promise<An
   const formData = new FormData();
 
   if (request.imageFile) {
-    formData.append("image", await compressImageFile(request.imageFile));
+    const beforeImageFile = await compressImageFile(request.imageFile);
+    const afterImageFile = request.afterImageFile ? await compressImageFile(request.afterImageFile) : null;
+    const comparisonFile = afterImageFile ? await createBeforeAfterComparisonFile(beforeImageFile, afterImageFile) : null;
+
+    formData.append("image", comparisonFile ? await compressImageFile(comparisonFile) : beforeImageFile);
+
+    if (comparisonFile) {
+      formData.append("before_image", beforeImageFile);
+    }
+
+    if (afterImageFile) {
+      formData.append("after_image", afterImageFile);
+    }
   } else if (request.imageUrl?.trim()) {
     formData.append("imageUrl", request.imageUrl.trim());
+    formData.append("beforeImageUrl", request.imageUrl.trim());
   }
 
   if (request.childObservation?.trim()) {
     formData.append("child_observation", request.childObservation.trim());
   }
 
-  if (request.afterImageFile) {
-    formData.append("after_image", await compressImageFile(request.afterImageFile));
-  } else if (request.afterImageUrl?.trim()) {
+  if (!request.imageFile && request.afterImageUrl?.trim()) {
     formData.append("afterImageUrl", request.afterImageUrl.trim());
   }
 

@@ -171,16 +171,24 @@ PUBLIC_BASE_URL=https://CloudBase分配给你的服务域名
 ```json
 {
   "image": {
-    "url": "整改前图片URL",
+    "url": "主图URL。如果上传了整改前和整改后两张本地图，主图会是左右对比图",
     "file_type": "image"
   },
   "child_observation": "小朋友观察文字",
+  "before_image": {
+    "url": "整改前图片URL",
+    "file_type": "image"
+  },
   "after_image": {
     "url": "整改后图片URL",
     "file_type": "image"
-  }
+  },
+  "has_after_image": true,
+  "sent_image_mode": "before_after_comparison"
 }
 ```
+
+为了兼容不同 Coze 工作流参数命名，后端还会同步发送 `beforeImage`、`before`、`afterImage`、`after`。如果上传两张本地图片，前端会自动生成“左边整改前、右边整改后”的对比图作为 `image` 主图，避免工作流只读取一个图片参数时看不到整改后照片。
 
 如果没有整改后图片，后端会传：
 

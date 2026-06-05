@@ -163,6 +163,7 @@ function getCozeErrorMessage(payload) {
 function uploadFields(req, res, next) {
   imageUpload.fields([
     { name: "image", maxCount: 1 },
+    { name: "before_image", maxCount: 1 },
     { name: "after_image", maxCount: 1 },
   ])(req, res, (error) => {
     if (!error) {
@@ -217,37 +218,63 @@ function resolveImageInput(req, fieldName, urlFieldName, label, required = false
   };
 }
 
+function toImagePayload(image) {
+  return {
+    url: image.url,
+    file_type: image.file_type,
+  };
+}
+
 function buildWorkflowPayload(req) {
   const image = resolveImageInput(req, "image", "imageUrl", "整改前图片", true);
+  const beforeImage = resolveImageInput(req, "before_image", "beforeImageUrl", "原始整改前图片", false);
   const afterImage = resolveImageInput(req, "after_image", "afterImageUrl", "整改后图片", false);
   const childObservation = typeof req.body?.child_observation === "string" ? req.body.child_observation.trim() : "";
+  const hasAfterImage = Boolean(afterImage.url);
+  const sentImageMode = hasAfterImage ? "before_after_comparison" : "single_before_image";
   console.log(
     JSON.stringify({
       event: "analyze_request",
       imageUrl: image.url,
+      beforeImageUrl: beforeImage.url || null,
       afterImageUrl: afterImage.url || null,
       hasChildObservation: Boolean(childObservation),
+      sentImageMode,
     }),
   );
 
+  const mainImagePayload = toImagePayload(image);
+  const beforeImagePayload = toImagePayload(beforeImage.url ? beforeImage : image);
+  const afterImagePayload = toImagePayload(afterImage);
+  const comparisonInstruction = hasAfterImage
+    ? "用户上传了整改前和整改后两张图。主图 image 可能是一张左右对比图：左边是整改前，右边是整改后。请重点判断右边/整改后是否已经改善，不要说没有上传整改后照片。"
+    : "用户目前只上传了整改前图片，还没有上传整改后图片。";
+  const mergedObservation = [childObservation, comparisonInstruction].filter(Boolean).join("\n");
+
   return {
     cozePayload: {
-      image: {
-        url: image.url,
-        file_type: image.file_type,
-      },
-      child_observation: childObservation,
-      after_image: {
-        url: afterImage.url,
-        file_type: afterImage.file_type,
-      },
+      image: mainImagePayload,
+      child_observation: mergedObservation,
+      before_image: beforeImagePayload,
+      beforeImage: beforeImagePayload,
+      before: beforeImagePayload,
+      after_image: afterImagePayload,
+      afterImage: afterImagePayload,
+      after: afterImagePayload,
+      has_after_image: hasAfterImage,
+      sent_image_mode: sentImageMode,
     },
     debugPayload: {
+      main_image_url: image.url,
+      before_image_url: beforeImage.url || image.url,
       image_url: image.url,
       after_image_url: afterImage.url || null,
+      has_after_image: hasAfterImage,
+      sent_image_mode: sentImageMode,
       image_file_name: image.uploaded_file_name || null,
+      before_image_file_name: beforeImage.uploaded_file_name || image.uploaded_file_name || null,
       after_image_file_name: afterImage.uploaded_file_name || null,
-      child_observation: childObservation || null,
+      child_observation: mergedObservation || null,
     },
   };
 }
@@ -485,7 +512,8 @@ app.get("/api/health", (req, res) => {
     publicBaseUrl: publicBaseUrl || null,
     publicBaseUrlSource: configuredPublicBaseUrl ? "configured" : inferredPublicBaseUrl ? "request-host" : "missing",
     localUploadReady: Boolean(publicBaseUrl && !isLocalUrl(publicBaseUrl)),
-    workflowVersion: "before-observation-after",
+    workflowVersion: "before-after-comparison-compatible",
+    workflowInputCompatibility: ["image", "before_image", "beforeImage", "before", "after_image", "afterImage", "after"],
     frontendServedByBackend: hasBuiltClient,
   });
 });
