@@ -6,7 +6,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildCozePayload, callCozeWorkflow as runCozeWorkflow, getCozeConfig } from "./cozeWorkflow.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, ".env") });
@@ -18,7 +17,8 @@ const clientDistDir = path.join(__dirname, "..", "client", "dist");
 const clientIndexFile = path.join(clientDistDir, "index.html");
 
 const PORT = Number(process.env.PORT || 3001);
-const { cozeApiUrl: COZE_API_URL, cozeApiToken: COZE_API_TOKEN } = getCozeConfig();
+const COZE_API_URL = (process.env.COZE_API_URL || "https://79jnts5ykd.coze.site/run").trim();
+const COZE_API_TOKEN = (process.env.COZE_API_TOKEN || "").trim();
 const hasBuiltClient = fs.existsSync(clientIndexFile);
 
 fs.mkdirSync(uploadDir, { recursive: true });
@@ -127,6 +127,28 @@ function assertRemoteImageUrl(value, fieldLabel) {
   return imageUrl;
 }
 
+function getCozeErrorMessage(payload) {
+  if (!payload) {
+    return "";
+  }
+
+  if (typeof payload === "string") {
+    return payload;
+  }
+
+  if (typeof payload !== "object") {
+    return "";
+  }
+
+  for (const key of ["error_message", "msg", "message", "answer"]) {
+    if (typeof payload[key] === "string" && payload[key].trim()) {
+      return payload[key].trim();
+    }
+  }
+
+  return getCozeErrorMessage(payload.detail) || getCozeErrorMessage(payload.data);
+}
+
 function uploadFields(req, res, next) {
   imageUpload.fields([
     { name: "image", maxCount: 1 },
@@ -211,9 +233,74 @@ function buildWorkflowPayload(req) {
   };
 }
 
-async function sendCozeWorkflowResponse(cozePayload, res, extraPayload = {}) {
-  const result = await runCozeWorkflow(cozePayload, extraPayload);
-  return res.status(result.statusCode).json(result.body);
+async function callCozeWorkflow(cozePayload, res, extraPayload = {}) {
+  if (!COZE_API_TOKEN) {
+    return res.status(500).json({
+      ok: false,
+      message: "后端还没有配置 COZE_API_TOKEN。请在 server/.env 中填写 Token。",
+    });
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5 * 60 * 1000);
+
+  try {
+    const cozeResponse = await fetch(COZE_API_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${COZE_API_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(cozePayload),
+      signal: controller.signal,
+    });
+
+    const responseText = await cozeResponse.text();
+    let payload;
+    try {
+      payload = responseText ? JSON.parse(responseText) : {};
+    } catch {
+      payload = { answer: responseText };
+    }
+
+    if (!cozeResponse.ok) {
+      const cozeErrorMessage = getCozeErrorMessage(payload);
+      const message =
+        cozeResponse.status === 404
+          ? `Coze 工作流地址没有找到。当前后端使用的是 ${COZE_API_URL}，请确认 Coze 发布页面里的接口地址完全一致。`
+          : "Coze 工作流调用失败，请检查 Token、图片 URL、输入参数或工作流状态。";
+
+      return res.status(cozeResponse.status).json({
+        ok: false,
+        message,
+        status: cozeResponse.status,
+        coze_error_message: cozeErrorMessage,
+        detail: payload,
+        request_preview: cozePayload,
+        ...extraPayload,
+      });
+    }
+
+    const responsePayload =
+      payload && typeof payload === "object" && !Array.isArray(payload)
+        ? { ...payload, ...extraPayload }
+        : { answer: String(payload || ""), ...extraPayload };
+
+    return res.json(responsePayload);
+  } catch (error) {
+    const isTimeout = error instanceof Error && error.name === "AbortError";
+    return res.status(502).json({
+      ok: false,
+      message: isTimeout
+        ? "Coze 工作流执行超过 5 分钟，请稍后重试，或检查工作流是否可以改为异步执行。"
+        : "暂时无法连接 Coze 工作流，请稍后再试。",
+      detail: error instanceof Error ? error.message : String(error),
+      request_preview: cozePayload,
+      ...extraPayload,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 app.use(
@@ -250,27 +337,7 @@ app.get("/api/health", (req, res) => {
 app.post("/api/analyze", uploadFields, async (req, res) => {
   try {
     const { cozePayload, debugPayload } = buildWorkflowPayload(req);
-    return sendCozeWorkflowResponse(cozePayload, res, debugPayload);
-  } catch (error) {
-    return res.status(400).json({
-      ok: false,
-      message: error instanceof Error ? error.message : String(error),
-    });
-  }
-});
-
-app.post("/api/analyze-json", async (req, res) => {
-  try {
-    const { cozePayload, debugPayload } = buildCozePayload({
-      imageUrl: req.body?.imageUrl,
-      afterImageUrl: req.body?.afterImageUrl,
-      childObservation: req.body?.child_observation,
-      debugPayload: {
-        input_mode: req.body?.input_mode || "json",
-      },
-    });
-
-    return sendCozeWorkflowResponse(cozePayload, res, debugPayload);
+    return callCozeWorkflow(cozePayload, res, debugPayload);
   } catch (error) {
     return res.status(400).json({
       ok: false,

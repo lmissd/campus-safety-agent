@@ -35,9 +35,6 @@ export class AnalyzeError extends Error {
   }
 }
 
-const analyzeApiUrl = (import.meta.env.VITE_ANALYZE_API_URL || "/api/analyze").trim();
-const usesJsonAnalyzeApi = analyzeApiUrl !== "/api/analyze";
-
 function buildErrorMessage(data: AnalyzeResponse) {
   const statusText = typeof data?.status === "number" ? `（状态码 ${data.status}）` : "";
   const cozeErrorText =
@@ -53,55 +50,7 @@ function buildErrorMessage(data: AnalyzeResponse) {
   return `${message}${statusText}${cozeErrorText || detailText}`;
 }
 
-function fileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(new Error("读取图片失败，请重新选择图片。"));
-    reader.readAsDataURL(file);
-  });
-}
-
-async function analyzeWithJsonApi(request: AnalyzeRequest): Promise<AnalyzeResponse> {
-  const payload: Record<string, unknown> = {
-    child_observation: request.childObservation?.trim() || "",
-    input_mode: "static-hosting",
-  };
-
-  if (request.imageFile) {
-    payload.imageData = await fileToDataUrl(request.imageFile);
-  } else if (request.imageUrl?.trim()) {
-    payload.imageUrl = request.imageUrl.trim();
-  }
-
-  if (request.afterImageFile) {
-    payload.afterImageData = await fileToDataUrl(request.afterImageFile);
-  } else if (request.afterImageUrl?.trim()) {
-    payload.afterImageUrl = request.afterImageUrl.trim();
-  }
-
-  const response = await fetch(analyzeApiUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(payload),
-  });
-
-  const data = await response.json().catch(() => ({}));
-
-  if (!response.ok) {
-    throw new AnalyzeError(buildErrorMessage(data as AnalyzeResponse), data as AnalyzeResponse);
-  }
-
-  return data as AnalyzeResponse;
-}
-
 export async function analyzeSafetyWorkflow(request: AnalyzeRequest): Promise<AnalyzeResponse> {
-  if (usesJsonAnalyzeApi) {
-    return analyzeWithJsonApi(request);
-  }
-
   const formData = new FormData();
 
   if (request.imageFile) {
