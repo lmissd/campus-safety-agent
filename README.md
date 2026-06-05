@@ -141,6 +141,29 @@ PUBLIC_BASE_URL=https://你的项目域名
 
 如果部署平台会自动提供公网域名，`PUBLIC_BASE_URL` 可以不填，后端会尝试从访问请求中推断公网地址。
 
+## CloudBase 稳定链接部署
+
+本项目已经提供 `Dockerfile`，可以部署到 CloudBase 云托管/CloudBase Run。因为项目需要后端保护 Coze Token，所以不要只部署静态网页。
+
+CloudBase 关键配置：
+
+```text
+服务名：campus-safety-agent
+部署方式：Dockerfile / 云托管
+容器端口：3000
+```
+
+环境变量：
+
+```env
+COZE_API_URL=https://79jnts5ykd.coze.site/run
+COZE_API_TOKEN=真实 Token 只填在 CloudBase 后台
+PORT=3000
+PUBLIC_BASE_URL=https://CloudBase分配给你的服务域名
+```
+
+详细步骤见：[docs/cloudbase_deploy.md](docs/cloudbase_deploy.md)。
+
 ## OpenAI/Coze 工作流调用说明
 
 前端提交 `multipart/form-data` 到 `/api/analyze`，后端转换成 Coze 工作流需要的格式：

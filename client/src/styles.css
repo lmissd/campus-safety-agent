@@ -32,6 +32,10 @@ input {
   font: inherit;
 }
 
+textarea {
+  font: inherit;
+}
+
 button {
   cursor: pointer;
 }
@@ -68,6 +72,7 @@ button:disabled {
   background: #e4f6ef;
   color: #207660;
   font-weight: 700;
+  line-height: 1.35;
 }
 
 .hero h1 {
@@ -96,6 +101,7 @@ button:disabled {
   color: #9b6415;
   font-weight: 900;
   box-shadow: inset 0 0 0 10px rgba(255, 255, 255, 0.55);
+  text-align: center;
 }
 
 .mascot span {
@@ -169,6 +175,7 @@ button:disabled {
   background: transparent;
   color: #3f665e;
   font-weight: 800;
+  white-space: nowrap;
 }
 
 .mode-tabs button.selected {
@@ -238,6 +245,8 @@ button:disabled {
   color: #286b5b;
   text-align: center;
   font-weight: 800;
+  overflow-wrap: anywhere;
+  padding: 14px;
 }
 
 .upload-box.required {
@@ -351,6 +360,7 @@ button:disabled {
   background: #fbfdfc;
   color: #67847d;
   font-weight: 800;
+  overflow-wrap: anywhere;
 }
 
 .workflow-step.done {
@@ -454,6 +464,10 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 
+  .hero {
+    align-items: center;
+  }
+
   .mascot {
     width: 118px;
     height: 118px;
@@ -465,21 +479,75 @@ button:disabled {
 }
 
 @media (max-width: 520px) {
+  body {
+    background:
+      radial-gradient(circle at 10% 0%, rgba(255, 221, 102, 0.24), transparent 18rem),
+      linear-gradient(135deg, #fffdf4 0%, #ecf8f4 58%, #fff7e8 100%);
+  }
+
   .page-shell {
-    width: min(100% - 20px, 1180px);
-    padding-top: 16px;
+    width: min(100% - 14px, 1180px);
+    padding: 10px 0 28px;
   }
 
   .hero,
   .input-panel,
   .answer-panel,
   .workflow-panel {
-    padding: 16px;
-    border-radius: 16px;
+    padding: 14px;
+    border-radius: 14px;
+  }
+
+  .hero {
+    gap: 12px;
+  }
+
+  .hero-badge {
+    max-width: 100%;
+    border-radius: 14px;
+  }
+
+  .hero h1 {
+    margin-top: 14px;
+    font-size: 2.15rem;
+    line-height: 1.12;
+  }
+
+  .hero p {
+    font-size: 1rem;
+    line-height: 1.55;
+  }
+
+  .mascot {
+    justify-self: start;
+    width: 92px;
+    height: 92px;
+    border-width: 2px;
+  }
+
+  .mascot span {
+    font-size: 0.82rem;
+  }
+
+  .layout,
+  .right-column {
+    gap: 14px;
+  }
+
+  .layout {
+    margin-top: 14px;
   }
 
   .workflow-grid {
     grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .workflow-step {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    min-height: 68px;
+    padding: 10px;
   }
 
   .preview-grid {
@@ -489,5 +557,54 @@ button:disabled {
   .section-title {
     align-items: flex-start;
     flex-direction: column;
+    gap: 8px;
+  }
+
+  .section-title span {
+    font-size: 1.08rem;
+  }
+
+  .mode-tabs {
+    gap: 6px;
+    padding: 5px;
+    border-radius: 14px;
+  }
+
+  .mode-tabs button {
+    min-height: 42px;
+    gap: 6px;
+    border-radius: 10px;
+    font-size: 0.95rem;
+  }
+
+  .field input,
+  .field textarea {
+    border-radius: 12px;
+    font-size: 1rem;
+  }
+
+  .upload-box {
+    min-height: 96px;
+    border-radius: 14px;
+  }
+
+  .primary-action {
+    min-height: 54px;
+    border-radius: 14px;
+  }
+
+  .answer-card,
+  .waiting-card,
+  .error-box {
+    min-height: 140px;
+    padding: 14px;
+    border-radius: 14px;
+    font-size: 1.02rem;
+    line-height: 1.75;
+  }
+
+  .debug-box pre {
+    max-height: 220px;
+    font-size: 0.78rem;
   }
 }

@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/.env
+**/.env.local
+server/.public-url
+server/uploads
+server/cloudflared.log
+.git
+.gitignore
+*.log
+*.tsbuildinfo
