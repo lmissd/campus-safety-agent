@@ -143,9 +143,45 @@ PUBLIC_BASE_URL=https://你的项目域名
 
 ## CloudBase 稳定链接部署
 
-本项目已经提供 `Dockerfile`，可以部署到 CloudBase 云托管/CloudBase Run。因为项目需要后端保护 Coze Token，所以不要只部署静态网页。
+如果当前 CloudBase 环境是体验版，推荐使用“静态网站托管 + 云函数”：
 
-CloudBase 关键配置：
+```text
+React H5 静态网页 -> CloudBase 云函数 analyzeSafety -> Coze 工作流
+```
+
+这样最终给别人发送的仍然是一个稳定网站链接，Coze Token 只保存在云函数环境变量中。
+
+静态网站托管填写：
+
+```text
+项目名称：campus-safety-agent
+项目框架：其他
+运行时环境：Node.js 18
+目标目录：./
+安装命令：npm run install:all
+构建命令：npm run build
+构建产物目录：client/dist
+部署路径：/
+```
+
+静态网站构建环境变量：
+
+```env
+VITE_ANALYZE_API_URL=你的 analyzeSafety 云函数 HTTP 访问地址
+```
+
+云函数环境变量：
+
+```env
+COZE_API_URL=https://79jnts5ykd.coze.site/run
+COZE_API_TOKEN=真实 Token 只填在云函数后台
+```
+
+详细步骤见：[docs/cloudbase_static_function_deploy.md](docs/cloudbase_static_function_deploy.md)。
+
+如果 CloudBase 环境支持云托管/CloudBase Run，也可以使用 `Dockerfile` 部署成前后端一体服务。这个是备选方案，不适用于云托管入口灰色不可用的体验版环境。
+
+云托管备选配置：
 
 ```text
 服务名：campus-safety-agent
