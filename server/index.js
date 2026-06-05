@@ -210,6 +210,14 @@ function buildWorkflowPayload(req) {
   const image = resolveImageInput(req, "image", "imageUrl", "整改前图片", true);
   const afterImage = resolveImageInput(req, "after_image", "afterImageUrl", "整改后图片", false);
   const childObservation = typeof req.body?.child_observation === "string" ? req.body.child_observation.trim() : "";
+  console.log(
+    JSON.stringify({
+      event: "analyze_request",
+      imageUrl: image.url,
+      afterImageUrl: afterImage.url || null,
+      hasChildObservation: Boolean(childObservation),
+    }),
+  );
 
   return {
     cozePayload: {
@@ -256,6 +264,14 @@ async function callCozeWorkflow(cozePayload, res, extraPayload = {}) {
     });
 
     const responseText = await cozeResponse.text();
+    console.log(
+      JSON.stringify({
+        event: "coze_response",
+        status: cozeResponse.status,
+        ok: cozeResponse.ok,
+        responseBytes: responseText.length,
+      }),
+    );
     let payload;
     try {
       payload = responseText ? JSON.parse(responseText) : {};

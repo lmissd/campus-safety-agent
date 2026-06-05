@@ -35,6 +35,9 @@ export class AnalyzeError extends Error {
   }
 }
 
+const MAX_UPLOAD_IMAGE_SIZE = 1.6 * 1024 * 1024;
+const TARGET_IMAGE_EDGE = 1280;
+
 function buildErrorMessage(data: AnalyzeResponse) {
   const statusText = typeof data?.status === "number" ? `（状态码 ${data.status}）` : "";
   const cozeErrorText =
@@ -50,11 +53,70 @@ function buildErrorMessage(data: AnalyzeResponse) {
   return `${message}${statusText}${cozeErrorText || detailText}`;
 }
 
+function buildNetworkErrorMessage() {
+  return "安全检查连接中断了。请换一张小一点、清晰一点的 jpg/png 图片再试，或稍后重新点击。";
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob) {
+          resolve(blob);
+          return;
+        }
+
+        reject(new Error("图片压缩失败，请换一张图片再试。"));
+      },
+      "image/jpeg",
+      quality,
+    );
+  });
+}
+
+async function compressImageFile(file: File): Promise<File> {
+  try {
+    if (file.size <= MAX_UPLOAD_IMAGE_SIZE && file.type === "image/jpeg") {
+      return file;
+    }
+
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, TARGET_IMAGE_EDGE / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+
+    const context = canvas.getContext("2d");
+    if (!context) {
+      bitmap.close();
+      return file;
+    }
+
+    context.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+
+    let quality = 0.86;
+    let blob = await canvasToBlob(canvas, quality);
+    while (blob.size > MAX_UPLOAD_IMAGE_SIZE && quality > 0.58) {
+      quality -= 0.08;
+      blob = await canvasToBlob(canvas, quality);
+    }
+
+    const compressedName = file.name.replace(/\.(png|jpe?g)$/i, "") || "campus-safety-image";
+    return new File([blob], `${compressedName}.jpg`, { type: "image/jpeg" });
+  } catch (error) {
+    console.warn("图片压缩失败，改用原图上传。", error);
+    return file;
+  }
+}
+
 export async function analyzeSafetyWorkflow(request: AnalyzeRequest): Promise<AnalyzeResponse> {
   const formData = new FormData();
 
   if (request.imageFile) {
-    formData.append("image", request.imageFile);
+    formData.append("image", await compressImageFile(request.imageFile));
   } else if (request.imageUrl?.trim()) {
     formData.append("imageUrl", request.imageUrl.trim());
   }
@@ -64,15 +126,23 @@ export async function analyzeSafetyWorkflow(request: AnalyzeRequest): Promise<An
   }
 
   if (request.afterImageFile) {
-    formData.append("after_image", request.afterImageFile);
+    formData.append("after_image", await compressImageFile(request.afterImageFile));
   } else if (request.afterImageUrl?.trim()) {
     formData.append("afterImageUrl", request.afterImageUrl.trim());
   }
 
-  const response = await fetch("/api/analyze", {
-    method: "POST",
-    body: formData,
-  });
+  let response: Response;
+  try {
+    response = await fetch("/api/analyze", {
+      method: "POST",
+      body: formData,
+    });
+  } catch {
+    throw new AnalyzeError(buildNetworkErrorMessage(), {
+      ok: false,
+      message: buildNetworkErrorMessage(),
+    });
+  }
 
   const data = await response.json().catch(() => ({}));
 
