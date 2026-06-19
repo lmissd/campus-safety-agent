@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Camera,
@@ -6,6 +6,8 @@ import {
   FileImage,
   Link2,
   Loader2,
+  Mic,
+  MicOff,
   MessageSquareText,
   ShieldCheck,
   Sparkles,
@@ -17,6 +19,65 @@ import { formatChildFriendlyReport } from "./services/reportFormatter";
 type ImageMode = "upload" | "url";
 
 const workflowDelay = 460;
+
+type SpeechRecognitionResultLike = {
+  isFinal: boolean;
+  [index: number]: {
+    transcript: string;
+  };
+};
+
+type SpeechRecognitionEventLike = {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultLike;
+  };
+};
+
+type SpeechRecognitionErrorEventLike = {
+  error: string;
+};
+
+type BrowserSpeechRecognition = {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onstart: (() => void) | null;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+};
+
+type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognition;
+
+function getSpeechRecognitionConstructor() {
+  const speechWindow = window as Window & {
+    SpeechRecognition?: BrowserSpeechRecognitionConstructor;
+    webkitSpeechRecognition?: BrowserSpeechRecognitionConstructor;
+  };
+
+  return speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition || null;
+}
+
+function appendSpeechText(baseText: string, speechText: string) {
+  const base = baseText.trim();
+  const speech = speechText.trim();
+  if (!base) {
+    return speech;
+  }
+
+  if (!speech) {
+    return base;
+  }
+
+  const separator = /[。！？!?，,；;：:\s]$/.test(base) ? "" : "。";
+  return `${base}${separator}${speech}`;
+}
 
 function useImagePreview(file: File | null) {
   const [previewUrl, setPreviewUrl] = useState("");
@@ -48,6 +109,11 @@ function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [activeStep, setActiveStep] = useState(0);
   const [done, setDone] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [voiceHint, setVoiceHint] = useState("");
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const voiceBaseTextRef = useRef("");
+  const voiceFinalTextRef = useRef("");
 
   const beforePreview = useImagePreview(beforeFile);
   const afterPreview = useImagePreview(afterFile);
@@ -62,6 +128,87 @@ function App() {
     for (let index = 0; index < 10; index += 1) {
       setActiveStep(index);
       await new Promise((resolve) => window.setTimeout(resolve, workflowDelay));
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.abort();
+    };
+  }, []);
+
+  function handleVoiceInput() {
+    const SpeechRecognition = getSpeechRecognitionConstructor();
+    if (!SpeechRecognition) {
+      setVoiceHint("当前浏览器不支持网页语音识别，请使用最新版 Chrome 或 Edge。");
+      return;
+    }
+
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setVoiceHint("已停止语音输入。");
+      return;
+    }
+
+    voiceBaseTextRef.current = childObservation;
+    voiceFinalTextRef.current = "";
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = "zh-CN";
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => {
+      setIsListening(true);
+      setVoiceHint("正在听，请用普通话说出你的观察。");
+    };
+
+    recognition.onresult = (event) => {
+      let finalText = voiceFinalTextRef.current;
+      let interimText = "";
+
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const transcript = event.results[index][0]?.transcript || "";
+        if (event.results[index].isFinal) {
+          finalText += transcript;
+        } else {
+          interimText += transcript;
+        }
+      }
+
+      voiceFinalTextRef.current = finalText;
+      const nextText = appendSpeechText(voiceBaseTextRef.current, `${finalText}${interimText}`);
+      setChildObservation(nextText);
+    };
+
+    recognition.onerror = (event) => {
+      const errorMessages: Record<string, string> = {
+        "not-allowed": "麦克风权限被拒绝，请在浏览器地址栏允许麦克风。",
+        "no-speech": "没有听到声音，请靠近麦克风再试一次。",
+        network: "浏览器语音识别联网失败，请确认 Chrome/Edge 可以联网。",
+        "audio-capture": "没有找到麦克风，请检查电脑麦克风。",
+      };
+      setVoiceHint(`${errorMessages[event.error] || "语音识别失败，请再试一次。"}（${event.error}）`);
+      setIsListening(false);
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+      recognitionRef.current = null;
+      if (voiceFinalTextRef.current.trim()) {
+        setVoiceHint("语音已经填入观察框。");
+      }
+    };
+
+    recognitionRef.current = recognition;
+
+    try {
+      recognition.start();
+    } catch {
+      setIsListening(false);
+      recognitionRef.current = null;
+      setVoiceHint("语音识别没有启动成功，请刷新页面后再试。");
     }
   }
 
@@ -201,16 +348,28 @@ function App() {
           )}
 
           <label className="field observation-field">
-            <span>
-              <MessageSquareText size={18} />
-              小朋友观察，可不填
-            </span>
+            <div className="observation-header">
+              <span>
+                <MessageSquareText size={18} />
+                小朋友观察，可不填
+              </span>
+              <button
+                aria-pressed={isListening}
+                className={`voice-button ${isListening ? "listening" : ""}`}
+                onClick={handleVoiceInput}
+                type="button"
+              >
+                {isListening ? <MicOff size={18} /> : <Mic size={18} />}
+                {isListening ? "停止说话" : "语音输入"}
+              </button>
+            </div>
             <textarea
               value={childObservation}
               onChange={(event) => setChildObservation(event.target.value)}
               placeholder="例如：楼梯旁有玩具，地上有水，我觉得容易滑倒。"
               rows={4}
             />
+            {voiceHint && <p className="voice-hint">{voiceHint}</p>}
           </label>
 
           <div className="preview-grid">
